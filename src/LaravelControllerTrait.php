@@ -419,6 +419,7 @@ trait LaravelControllerTrait
                 return $this->__makeResource(
                     method: "get",
                     results: $instance->$relationModel,
+                    relationModel: $relationModel,
                 );
             }
 
