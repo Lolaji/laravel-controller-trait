@@ -397,17 +397,16 @@ trait LaravelControllerTrait
         $relationshipQueryString = $request->get('with');
         $countRelationship = $request->get("count_with", null);
         $getFirst = $request->get("get_first", false);
+        $sums = $request->input("sum", []);
         $paginate = $request->get('paginate');
         $page = $request->get("page", 1);
         $limit = $request->get('limit');
         $offset = $request->get('offset');
 
-        $valideRelationModels = $this->_getRelationModels();
-        $sortColumns = $this->_getSortColumns($relationModel);
-
         $model = $this->__getModel();
         $instance = new $model();
         $parentModel = null;
+        $summary = null;
 
         if (!is_null($id) && !is_null($relationModel)) {
             $instance = $instance->findOrFail(intval($id));
@@ -476,9 +475,28 @@ trait LaravelControllerTrait
             $this->__callAuthorize('get', $result, $relationModel);
             return $this->__makeResource('get', $result, $relationModel);
         }
+        
+        
+        if ($sums) {
+            $validSumColumns = $this->_getValidColumnsFromQueryParam(
+                property: "_sum_columns", 
+                queryParam: $sums, 
+                relationship:
+                $relationModel
+            );
+
+            if (!empty($validSumColumns)) {
+                $statment = "COUNT(*) AS total_rows";
+                foreach($validSumColumns as $key => $value) {
+                    $statment .= ", COALESCE(SUM($value), 0) AS {$value}_total";
+                }
+                $summary = (clone $instance)->toBase()->reorder()->selectRaw($statment)->first();
+            }
+        }
 
         // Sorting the query result
-        if ($sort && !empty($sortColumns)) {
+        if ($sort) {
+            $sortColumns = $this->_getValidColumnsFromQueryParam(property: "_sort_columns", relationship: $relationModel);
             $sortArr = explode(":", $sort);
             $sortLen = count($sortArr);
             
@@ -521,6 +539,7 @@ trait LaravelControllerTrait
             results: $results, 
             relationModel: $relationModel,
             parentModel: $parentModel,
+            summary: $summary,
         );
     }
     
@@ -737,19 +756,34 @@ trait LaravelControllerTrait
     }
 
     /**
-     * Gets user pre-defined Columns to use for ordering
+     * Filters the database columns defined in the query paramter of the request 
+     * against the user pre-defined Columns in controller class,
+     * and return the result.
+     * If the query parameter is not parsed, it returns the user pre-defined property value
+     * 
+     * @param $property: property defined in the controller
+     * @param $queryParam: query parameter define in the request
+     * @param $relationship (optiona): the relation model name
+     * 
+     * @return array 
      */
-    protected function _getSortColumns($relationship=null)
+    protected function _getValidColumnsFromQueryParam(string $property, mixed $queryParam=null, $relationship=null)
     {
-        $relation_model_property = "_sort_columns";
+        $columns = [];
+        $property = $property;
+
         if (!is_null($relationship)) {
-            $relation_model_property = "_{$relationship}_sort_columns";
+            $property = "_{$relationship}".$property;
         }
         
-        if (isset($this->$relation_model_property)) {
-            return $this->$relation_model_property;
+        if (isset($this->$property)) {
+            $columns = $this->$property;
         }
-        return [];
+
+        if (is_null($queryParam)) return $columns;
+        
+        $sumArr = explode(":", $queryParam);
+        return array_intersect($sumArr, $columns);
     }
 
     /**
@@ -980,6 +1014,7 @@ trait LaravelControllerTrait
      * 
      * @return 
      */
+
     private function __callAuthorize ($operation, $model=null, $relationship=null) 
     {
         $method = (!is_null($relationship))? "_{$relationship}_authorize" : '_authorize';
@@ -988,7 +1023,7 @@ trait LaravelControllerTrait
         }
     }
 
-    private function __makeResource($method, $results, $relationModel=null, $relationModelId=null, $parentModel=null)
+    private function __makeResource(string $method, mixed $results, ?string $relationModel=null, mixed $relationModelId=null, mixed $parentModel=null, mixed $summary = null)
     {
         $resource_method = "_resource";
         if (!is_null($relationModel)) {
@@ -996,11 +1031,22 @@ trait LaravelControllerTrait
         }
 
         if (method_exists($this, $resource_method)) {
+            if (!is_null($summary)) {
+                $results = (object) [
+                    "data" => $results,
+                    "summary" => $summary,
+                ];
+            }
             $resource = $this->$resource_method($method, $results, $relationModel, $relationModelId, $parentModel);
             if (!is_null($resource)) return $resource;
         }
 
-        return $results;
+        if (is_null($summary) || empty($summary)) return $results;
+
+        return [
+            ...$results->toArray(),
+            "summary" => $summary,
+        ];
     }
 
     private function __makeRequestResponse(mixed $response, string $operation, ?string $relationModelName = null)
