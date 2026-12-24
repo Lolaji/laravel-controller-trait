@@ -756,11 +756,6 @@ trait LaravelControllerTrait
     }
 
     /**
-     * Gets the valid columns defined in the query param after filtered 
-     * against the user pre-defined Columns in controller class.
-     */
-
-    /**
      * Filters the database columns defined in the query paramter of the request 
      * against the user pre-defined Columns in controller class,
      * and return the result.
